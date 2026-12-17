@@ -366,10 +366,10 @@ async function flush(){
     }
     for(const k of['timer','pump'])if(k in pending){const v=pending[k];const r=await sb.from('state').upsert({k,v:v||null,updated_at:new Date().toISOString()});if(r.error)throw r.error;if(pending[k]===v)delete pending[k]}
   }catch(e){err=e}
-  flushing=false;saveLocal();setStatus(!err);
+  flushing=false;if(err)lastErr=err;saveLocal();setStatus(!err);
   if(err)setTimeout(flush,8000);else if(hasPending())flush();
 }
-function setStatus(ok){online=ok;$('status').innerHTML=ok?ic('check','width:14px;height:14px')+'Sincronizado':ok===false?(hasPending()?'Salvo neste aparelho. Sincroniza quando a conexão voltar.':'Sem conexão. Os registros ficam salvos neste aparelho.'):''}
+function setStatus(ok){online=ok;if(ok)lastErr=null;$('status').title=lastErr?String(lastErr.message||lastErr):'';$('status').innerHTML=ok?ic('check','width:14px;height:14px')+'Sincronizado':ok===false?(hasPending()?(lastErr&&navigator.onLine?'Não sincronizou: '+esc(String(lastErr.message||lastErr).slice(0,90)):'Salvo neste aparelho. Sincroniza quando a conexão voltar.'):(lastErr&&navigator.onLine?'Erro ao sincronizar: '+esc(String(lastErr.message||lastErr).slice(0,90)):'Sem conexão. Os registros ficam salvos neste aparelho.')):''}
 const CFG=window.TETE_CONFIG||{};
 let sb=null,authed=false,chan=null;
 async function pull(){
@@ -393,12 +393,17 @@ function subscribe(){
 }
 const SEED=[{"id":"imp-20261216-1947","type":"feed","start":1797461220000,"end":1797461807000,"L":587,"R":0,"first":"L","last":"L","src":"app anterior"},{"id":"imp-20261216-1613","type":"feed","start":1797448380000,"end":1797448668000,"L":288,"R":0,"first":"L","last":"L","src":"app anterior"},{"id":"imp-20261216-1556","type":"feed","start":1797447360000,"end":1797448008000,"L":0,"R":648,"first":"R","last":"R","src":"app anterior"},{"id":"imp-20261216-1251","type":"feed","start":1797436260000,"end":1797436772000,"L":0,"R":512,"first":"R","last":"R","src":"app anterior"},{"id":"imp-20261216-1232","type":"feed","start":1797435120000,"end":1797435934000,"L":814,"R":0,"first":"L","last":"L","src":"app anterior"},{"id":"imp-20261216-0940","type":"feed","start":1797424800000,"end":1797425359000,"L":559,"R":0,"first":"L","last":"L","src":"app anterior"},{"id":"imp-20261216-0923","type":"feed","start":1797423780000,"end":1797424405000,"L":0,"R":625,"first":"R","last":"R","src":"app anterior"},{"id":"imp-20261216-0559","type":"feed","start":1797411540000,"end":1797411893000,"L":0,"R":353,"first":"R","last":"R","src":"app anterior"},{"id":"imp-20261216-0528","type":"feed","start":1797409680000,"end":1797410581000,"L":901,"R":0,"first":"L","last":"L","src":"app anterior"}];
 async function importSeed(){
-  const r=await sb.from('state').select('k').eq('k','seed1');if(r.error||r.data.length)return;
+  let done=false;try{done=localStorage.getItem('tete-seed1')==='1'}catch(e){}
+  if(done)return;
+  try{const r=await sb.from('state').select('k').eq('k','seed1');if(!r.error&&r.data.length){try{localStorage.setItem('tete-seed1','1')}catch(e){}return}}catch(e){}
   let n=0;for(const e of SEED)if(!S.events.has(e.id)){S.events.set(e.id,e);pending.ev[e.id]=e;n++}
-  pending.ev&&await flush();await sb.from('state').upsert({k:'seed1',v:{at:new Date().toISOString(),n}});
+  try{localStorage.setItem('tete-seed1','1')}catch(e){}
   saveLocal();render();if(n)toast(n+' mamadas do app anterior importadas');
+  await flush();
+  try{await sb.from('state').upsert({k:'seed1',v:{at:new Date().toISOString(),n}})}catch(e){}
 }
-async function onAuthed(){authed=true;$('login').hidden=true;$('logout').hidden=false;try{await flush();await pull();await importSeed()}catch(e){setStatus(false)}subscribe()}
+async function onAuthed(){authed=true;$('login').hidden=true;$('logout').hidden=false;try{await flush();await pull()}catch(e){lastErr=e;setStatus(false)}try{await importSeed()}catch(e){}subscribe()}
+let lastErr=null;
 async function startDb(){
   if(!window.supabase||!CFG.url||!CFG.key){setStatus(false);return}
   sb=supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,storageKey:'tete-auth'}});
